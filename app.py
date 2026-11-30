@@ -101,7 +101,7 @@ def animate():
         "input": {
             "image_url": image_url,
             "prompt": prompt,
-            "duration_seconds": 15,
+            "duration_seconds": 10,
             "resolution": "480p"
         }
     }
@@ -113,7 +113,7 @@ def animate():
     }
 
     try:
-        r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=30)
+        r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=45)
         try:
             data = r.json()
         except Exception:
@@ -126,10 +126,9 @@ def animate():
         if not task_id:
             return jsonify({"error": "No se recibió ID de tarea", "raw": data}), 500
 
-        # Polling corto para no timeout
-        for _ in range(20):
+        for _ in range(30):
             time.sleep(4)
-            status_r = requests.get(POLL_URL, params={"taskId": task_id}, headers=headers, timeout=20)
+            status_r = requests.get(POLL_URL, params={"taskId": task_id}, headers=headers, timeout=25)
             try:
                 status = status_r.json()
             except Exception:
@@ -149,7 +148,7 @@ def animate():
             if state in ("failed", "error", "expired"):
                 return jsonify({"error": "La generación falló", "raw": status}), 500
 
-        return jsonify({"error": "Todavía generando. Probá de nuevo en unos minutos con el mismo prompt.", "task_id": task_id}), 500
+        return jsonify({"error": "Tiempo de espera agotado. Probá de nuevo en unos minutos.", "task_id": task_id}), 500
 
     except Exception as e:
         return jsonify({"error": str(e)}), 500
