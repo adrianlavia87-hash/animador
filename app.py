@@ -1,4 +1,5 @@
-from flask import Flask, request, jsonify, render_template_string
+
+from flask import Flask, request, jsonify, render_template_string, make_response
 import requests
 import time
 import uuid
@@ -35,20 +36,37 @@ HTML = """
         <textarea name="prompt" placeholder="Ej: sonríe y mueve la cabeza suavemente" rows="3">anima la foto de forma natural y fluida</textarea>
         <button type="submit">Animar</button>
     </form>
+    <button id="test">Probar servidor</button>
     <div id="result"></div>
     <script>
+        document.getElementById("test").onclick = async () => {
+            const result = document.getElementById("result");
+            try {
+                const res = await fetch("/test");
+                const text = await res.text();
+                result.innerHTML = "<p>Respuesta del servidor:</p><pre>" + text + "</pre>";
+            } catch (err) {
+                result.innerHTML = "<p class='error'>Error: " + err.message + "</p>";
+            }
+        };
+
         document.getElementById("form").onsubmit = async (e) => {
             e.preventDefault();
             const result = document.getElementById("result");
-            result.innerHTML = "<p>Animando... puede tardar 30-90 segundos</p>";
+            result.innerHTML = "<p>Animando... puede tardar 1-2 minutos</p>";
             const formData = new FormData(e.target);
             try {
                 const res = await fetch("/animate", { method: "POST", body: formData });
-                const data = await res.json();
-                if (data.video_url) {
-                    result.innerHTML = `<video controls autoplay loop src="${data.video_url}"></video><br><a href="${data.video_url}" download>Descargar video</a>`;
-                } else {
-                    result.innerHTML = `<p class="error">Error: ${data.error || "No se recibió video"}</p>`;
+                const text = await res.text();
+                try {
+                    const data = JSON.parse(text);
+                    if (data.video_url) {
+                        result.innerHTML = `<video controls autoplay loop src="${data.video_url}"></video><br><a href="${data.video_url}" download>Descargar video</a>`;
+                    } else {
+                        result.innerHTML = `<p class="error">Error: ${data.error || "No se recibió video"}</p>`;
+                    }
+                } catch {
+                    result.innerHTML = `<p class="error">Respuesta no JSON:</p><pre>${text}</pre>`;
                 }
             } catch (err) {
                 result.innerHTML = `<p class="error">Error: ${err.message}</p>`;
@@ -61,7 +79,15 @@ HTML = """
 
 @app.route("/")
 def index():
-    return render_template_string(HTML)
+    response = make_response(render_template_string(HTML))
+    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
+
+@app.route("/test")
+def test():
+    return jsonify({"status": "ok", "message": "El servidor responde bien"})
 
 @app.route("/animate", methods=["POST"])
 def animate():
@@ -101,7 +127,7 @@ def animate():
         if not task_id:
             return jsonify({"error": "No se recibió ID de tarea", "raw": data}), 500
 
-        for _ in range(40):
+        for _ in range(60):
             time.sleep(3)
             status_r = requests.get(POLL_URL, params={"taskId": task_id}, headers=headers, timeout=30)
             try:
