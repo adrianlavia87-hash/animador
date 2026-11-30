@@ -101,7 +101,7 @@ def animate():
         "input": {
             "image_url": image_url,
             "prompt": prompt,
-            "duration_seconds": 5,
+            "duration_seconds": 15,
             "resolution": "480p"
         }
     }
