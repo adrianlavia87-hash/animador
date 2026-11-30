@@ -1,4 +1,3 @@
-
 from flask import Flask, request, jsonify, render_template_string, make_response
 import requests
 import time
@@ -102,7 +101,7 @@ def animate():
         "input": {
             "image_url": image_url,
             "prompt": prompt,
-            "duration_seconds": 15,
+            "duration_seconds": 5,
             "resolution": "480p"
         }
     }
@@ -114,11 +113,11 @@ def animate():
     }
 
     try:
-        r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=60)
+        r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=30)
         try:
             data = r.json()
         except Exception:
-            return jsonify({"error": f"Respuesta no válida de la API (status {r.status_code}): {r.text[:500]}"}), 500
+            return jsonify({"error": f"Respuesta no válida de la API (status {r.status_code}): {r.text[:300]}"}), 500
 
         if not r.ok:
             return jsonify({"error": f"Error API ({r.status_code}): {data}"}), 500
@@ -127,13 +126,14 @@ def animate():
         if not task_id:
             return jsonify({"error": "No se recibió ID de tarea", "raw": data}), 500
 
-        for _ in range(60):
-            time.sleep(3)
-            status_r = requests.get(POLL_URL, params={"taskId": task_id}, headers=headers, timeout=30)
+        # Polling corto para no timeout
+        for _ in range(20):
+            time.sleep(4)
+            status_r = requests.get(POLL_URL, params={"taskId": task_id}, headers=headers, timeout=20)
             try:
                 status = status_r.json()
             except Exception:
-                return jsonify({"error": f"Error al consultar estado: {status_r.text[:300]}"}), 500
+                continue
 
             state = status.get("data", {}).get("state") or status.get("state")
             if state in ("succeeded", "success", "completed"):
@@ -149,7 +149,7 @@ def animate():
             if state in ("failed", "error", "expired"):
                 return jsonify({"error": "La generación falló", "raw": status}), 500
 
-        return jsonify({"error": "Tiempo de espera agotado"}), 500
+        return jsonify({"error": "Todavía generando. Probá de nuevo en unos minutos con el mismo prompt.", "task_id": task_id}), 500
 
     except Exception as e:
         return jsonify({"error": str(e)}), 500
