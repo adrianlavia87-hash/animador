@@ -1,6 +1,5 @@
 from flask import Flask, request, jsonify, render_template_string, make_response
 import requests
-import time
 import uuid
 
 app = Flask(__name__)
@@ -25,6 +24,7 @@ HTML = """
         #result { margin-top: 20px; text-align: center; }
         video { max-width: 100%; border-radius: 12px; }
         .error { color: #f87171; white-space: pre-wrap; }
+        .info { color: #a78bfa; }
     </style>
 </head>
 <body>
@@ -35,37 +35,46 @@ HTML = """
         <textarea name="prompt" placeholder="Ej: sonríe y mueve la cabeza suavemente" rows="3">anima la foto de forma natural y fluida</textarea>
         <button type="submit">Animar</button>
     </form>
-    <button id="test">Probar servidor</button>
+    <button id="check">Chequear video</button>
     <div id="result"></div>
     <script>
-        document.getElementById("test").onclick = async () => {
-            const result = document.getElementById("result");
-            try {
-                const res = await fetch("/test");
-                const text = await res.text();
-                result.innerHTML = "<p>Respuesta del servidor:</p><pre>" + text + "</pre>";
-            } catch (err) {
-                result.innerHTML = "<p class='error'>Error: " + err.message + "</p>";
-            }
-        };
+        let lastTaskId = null;
 
         document.getElementById("form").onsubmit = async (e) => {
             e.preventDefault();
             const result = document.getElementById("result");
-            result.innerHTML = "<p>Animando... puede tardar 1-2 minutos</p>";
+            result.innerHTML = "<p class='info'>Creando tarea...</p>";
             const formData = new FormData(e.target);
             try {
-                const res = await fetch("/animate", { method: "POST", body: formData });
-                const text = await res.text();
-                try {
-                    const data = JSON.parse(text);
-                    if (data.video_url) {
-                        result.innerHTML = `<video controls autoplay loop src="${data.video_url}"></video><br><a href="${data.video_url}" download>Descargar video</a>`;
-                    } else {
-                        result.innerHTML = `<p class="error">Error: ${data.error || "No se recibió video"}</p>`;
-                    }
-                } catch {
-                    result.innerHTML = `<p class="error">Respuesta no JSON:</p><pre>${text}</pre>`;
+                const res = await fetch("/create", { method: "POST", body: formData });
+                const data = await res.json();
+                if (data.task_id) {
+                    lastTaskId = data.task_id;
+                    result.innerHTML = `<p class='info'>Tarea creada. ID: ${data.task_id}<br>Esperá 30-60 segundos y tocá "Chequear video".</p>`;
+                } else {
+                    result.innerHTML = `<p class="error">Error: ${data.error || "No se creó la tarea"}</p>`;
+                }
+            } catch (err) {
+                result.innerHTML = `<p class="error">Error: ${err.message}</p>`;
+            }
+        };
+
+        document.getElementById("check").onclick = async () => {
+            if (!lastTaskId) {
+                document.getElementById("result").innerHTML = "<p class='error'>Primero tenés que crear una tarea.</p>";
+                return;
+            }
+            const result = document.getElementById("result");
+            result.innerHTML = "<p class='info'>Chequeando...</p>";
+            try {
+                const res = await fetch("/check?task_id=" + lastTaskId);
+                const data = await res.json();
+                if (data.video_url) {
+                    result.innerHTML = `<video controls autoplay loop src="${data.video_url}"></video><br><a href="${data.video_url}" download>Descargar video</a>`;
+                } else if (data.state) {
+                    result.innerHTML = `<p class='info'>Estado: ${data.state}. Esperá un poco más y volvé a chequear.</p>`;
+                } else {
+                    result.innerHTML = `<p class="error">Error: ${data.error || "No se pudo chequear"}</p>`;
                 }
             } catch (err) {
                 result.innerHTML = `<p class="error">Error: ${err.message}</p>`;
@@ -84,12 +93,8 @@ def index():
     response.headers["Expires"] = "0"
     return response
 
-@app.route("/test")
-def test():
-    return jsonify({"status": "ok", "message": "El servidor responde bien"})
-
-@app.route("/animate", methods=["POST"])
-def animate():
+@app.route("/create", methods=["POST"])
+def create():
     image_url = request.form.get("image_url", "").strip()
     prompt = request.form.get("prompt", "animate this photo naturally")
 
@@ -113,12 +118,8 @@ def animate():
     }
 
     try:
-        r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=45)
-        try:
-            data = r.json()
-        except Exception:
-            return jsonify({"error": f"Respuesta no válida de la API (status {r.status_code}): {r.text[:300]}"}), 500
-
+        r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=30)
+        data = r.json()
         if not r.ok:
             return jsonify({"error": f"Error API ({r.status_code}): {data}"}), 500
 
@@ -126,29 +127,33 @@ def animate():
         if not task_id:
             return jsonify({"error": "No se recibió ID de tarea", "raw": data}), 500
 
-        for _ in range(30):
-            time.sleep(4)
-            status_r = requests.get(POLL_URL, params={"taskId": task_id}, headers=headers, timeout=25)
-            try:
-                status = status_r.json()
-            except Exception:
-                continue
+        return jsonify({"task_id": task_id})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
-            state = status.get("data", {}).get("state") or status.get("state")
-            if state in ("succeeded", "success", "completed"):
-                output = status.get("data", {}).get("output") or status.get("output") or {}
-                assets = output.get("assets") or []
-                if assets and isinstance(assets, list) and len(assets) > 0:
-                    video_url = assets[0].get("url")
-                else:
-                    video_url = output.get("url") or output.get("video_url")
-                if video_url:
-                    return jsonify({"video_url": video_url})
-                return jsonify({"error": "Video listo pero sin URL", "raw": status}), 500
-            if state in ("failed", "error", "expired"):
-                return jsonify({"error": "La generación falló", "raw": status}), 500
+@app.route("/check")
+def check():
+    task_id = request.args.get("task_id")
+    if not task_id:
+        return jsonify({"error": "Falta task_id"}), 400
 
-        return jsonify({"error": "Tiempo de espera agotado. Probá de nuevo en unos minutos.", "task_id": task_id}), 500
+    headers = {"Authorization": f"Bearer {API_KEY}"}
+    try:
+        status_r = requests.get(POLL_URL, params={"taskId": task_id}, headers=headers, timeout=20)
+        status = status_r.json()
+        state = status.get("data", {}).get("state") or status.get("state")
 
+        if state in ("succeeded", "success", "completed"):
+            output = status.get("data", {}).get("output") or status.get("output") or {}
+            assets = output.get("assets") or []
+            if assets and isinstance(assets, list) and len(assets) > 0:
+                video_url = assets[0].get("url")
+            else:
+                video_url = output.get("url") or output.get("video_url")
+            if video_url:
+                return jsonify({"video_url": video_url, "state": state})
+            return jsonify({"error": "Video listo pero sin URL", "state": state, "raw": status}), 500
+
+        return jsonify({"state": state or "unknown", "raw": status})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
