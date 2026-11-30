@@ -24,7 +24,7 @@ HTML = """
         button { background: #7c3aed; cursor: pointer; font-weight: bold; }
         #result { margin-top: 20px; text-align: center; }
         video { max-width: 100%; border-radius: 12px; }
-        .error { color: #f87171; }
+        .error { color: #f87171; white-space: pre-wrap; }
     </style>
 </head>
 <body>
@@ -72,11 +72,11 @@ def animate():
         return jsonify({"error": "El link tiene que empezar con http o https"}), 400
 
     payload = {
-        "model": "minimax/h3/image-to-video",
+        "model": "minimax/h3-spicy/image-to-video",
         "input": {
             "image_url": image_url,
             "prompt": prompt,
-            "duration_seconds": 10,
+            "duration_seconds": 15,
             "resolution": "480p"
         }
     }
@@ -89,8 +89,14 @@ def animate():
 
     try:
         r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=60)
-        r.raise_for_status()
-        data = r.json()
+        try:
+            data = r.json()
+        except Exception:
+            return jsonify({"error": f"Respuesta no válida de la API (status {r.status_code}): {r.text[:500]}"}), 500
+
+        if not r.ok:
+            return jsonify({"error": f"Error API ({r.status_code}): {data}"}), 500
+
         task_id = data.get("data", {}).get("taskId") or data.get("taskId")
         if not task_id:
             return jsonify({"error": "No se recibió ID de tarea", "raw": data}), 500
@@ -98,8 +104,11 @@ def animate():
         for _ in range(40):
             time.sleep(3)
             status_r = requests.get(POLL_URL, params={"taskId": task_id}, headers=headers, timeout=30)
-            status_r.raise_for_status()
-            status = status_r.json()
+            try:
+                status = status_r.json()
+            except Exception:
+                return jsonify({"error": f"Error al consultar estado: {status_r.text[:300]}"}), 500
+
             state = status.get("data", {}).get("state") or status.get("state")
             if state in ("succeeded", "success", "completed"):
                 output = status.get("data", {}).get("output") or status.get("output") or {}
