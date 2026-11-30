@@ -1,10 +1,7 @@
 from flask import Flask, request, jsonify, render_template_string
-import base64
 import requests
 import time
 import uuid
-from io import BytesIO
-from PIL import Image
 
 app = Flask(__name__)
 
@@ -32,9 +29,9 @@ HTML = """
 </head>
 <body>
     <h1>Animador Personal</h1>
-    <p style="text-align:center; opacity:0.7;">Subí una foto y describí cómo querés que se anime</p>
+    <p style="text-align:center; opacity:0.7;">Pegá el link directo de una foto y describí cómo querés que se anime</p>
     <form id="form">
-        <input type="file" name="photo" accept="image/*" required>
+        <input type="url" name="image_url" placeholder="https://ejemplo.com/foto.jpg" required>
         <textarea name="prompt" placeholder="Ej: sonríe y mueve la cabeza suavemente" rows="3">anima la foto de forma natural y fluida</textarea>
         <button type="submit">Animar</button>
     </form>
@@ -62,37 +59,22 @@ HTML = """
 </html>
 """
 
-def compress_image(image_bytes, max_size=800, quality=70):
-    img = Image.open(BytesIO(image_bytes))
-    if img.mode in ("RGBA", "P"):
-        img = img.convert("RGB")
-    img.thumbnail((max_size, max_size))
-    buffer = BytesIO()
-    img.save(buffer, format="JPEG", quality=quality, optimize=True)
-    return buffer.getvalue()
-
 @app.route("/")
 def index():
     return render_template_string(HTML)
 
 @app.route("/animate", methods=["POST"])
 def animate():
-    if "photo" not in request.files:
-        return jsonify({"error": "No se subió ninguna foto"}), 400
-
-    photo = request.files["photo"]
+    image_url = request.form.get("image_url", "").strip()
     prompt = request.form.get("prompt", "animate this photo naturally")
 
-    try:
-        compressed = compress_image(photo.read())
-        image_b64 = base64.b64encode(compressed).decode("utf-8")
-        image_data = f"data:image/jpeg;base64,{image_b64}"
-    except Exception as e:
-        return jsonify({"error": f"Error al procesar la imagen: {str(e)}"}), 400
+    if not image_url.startswith("http"):
+        return jsonify({"error": "El link tiene que empezar con http o https"}), 400
 
     payload = {
-        "model": "minimax/h3/image-to-video",        "input": {
-            "image_url": image_data,
+        "model": "minimax/h3/image-to-video",
+        "input": {
+            "image_url": image_url,
             "prompt": prompt,
             "duration_seconds": 10,
             "resolution": "480p"
