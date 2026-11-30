@@ -3,6 +3,8 @@ import requests
 import uuid
 import base64
 import time
+from PIL import Image
+import io
 
 app = Flask(__name__)
 
@@ -128,21 +130,29 @@ def index():
     response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     return response
 
+def resize_image(image_bytes, max_size=800):
+    img = Image.open(io.BytesIO(image_bytes))
+    img.thumbnail((max_size, max_size))
+    output = io.BytesIO()
+    img.save(output, format="JPEG", quality=70)
+    return output.getvalue()
+
 @app.route("/generate-image", methods=["POST"])
 def generate_image():
     if "photo" not in request.files:
         return jsonify({"error": "Falta la foto"}), 400
     photo = request.files["photo"]
     prompt = request.form.get("prompt", "")
-    img_data = base64.b64encode(photo.read()).decode()
+    img_bytes = resize_image(photo.read())
+    img_data = base64.b64encode(img_bytes).decode()
     data_uri = f"data:image/jpeg;base64,{img_data}"
 
     payload = {
-        "model": "alibaba/z-image-spicy-pro/image-to-image",
+        "model": "alibaba/qwen-image-2.1-pro/image-to-image",
         "input": {
             "image_url": data_uri,
             "prompt": prompt,
-            "strength": 0.7
+            "strength": 0.65
         }
     }
     headers = {
