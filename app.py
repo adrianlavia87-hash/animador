@@ -18,11 +18,11 @@ HTML = """
     <style>
         body { font-family: system-ui, sans-serif; max-width: 600px; margin: 20px auto; padding: 15px; background: #0f0f0f; color: #eee; }
         h1 { text-align: center; font-size: 1.6rem; }
-        form { background: #1a1a1a; padding: 16px; border-radius: 12px; }
+        form, .section { background: #1a1a1a; padding: 16px; border-radius: 12px; margin-bottom: 16px; }
         input, textarea, button { width: 100%; padding: 12px; margin: 8px 0; border-radius: 8px; border: 1px solid #333; background: #111; color: #fff; box-sizing: border-box; font-size: 16px; }
         button { background: #7c3aed; cursor: pointer; font-weight: bold; }
         #result { margin-top: 20px; text-align: center; }
-        video { max-width: 100%; border-radius: 12px; }
+        video, img { max-width: 100%; border-radius: 12px; }
         .error { color: #f87171; white-space: pre-wrap; }
         .info { color: #a78bfa; }
         a.download { display: inline-block; margin-top: 10px; padding: 10px 16px; background: #10b981; color: #fff; border-radius: 8px; text-decoration: none; font-weight: bold; }
@@ -30,28 +30,70 @@ HTML = """
 </head>
 <body>
     <h1>Animador Personal</h1>
-    <p style="text-align:center; opacity:0.7;">Pegá el link directo de una foto y describí cómo querés que se anime</p>
-    <form id="form">
-        <input type="url" name="image_url" placeholder="https://ejemplo.com/foto.jpg" required>
-        <textarea name="prompt" placeholder="Ej: sonríe y mueve la cabeza suavemente" rows="3">anima la foto de forma natural y fluida</textarea>
-        <button type="submit">Animar</button>
-    </form>
-    <button id="check">Chequear video</button>
+
+    <div class="section">
+        <h3>1. Generar imagen</h3>
+        <textarea id="imgPrompt" placeholder="Ej: ella en lencería en cuatro, amante negro con verga grande" rows="3"></textarea>
+        <button id="genImage">Generar imagen</button>
+        <div id="imageResult"></div>
+    </div>
+
+    <div class="section">
+        <h3>2. Animar</h3>
+        <input type="url" id="imageUrl" placeholder="Link de la imagen (se llena automático)" readonly>
+        <textarea id="videoPrompt" placeholder="Ej: se la mete fuerte por el culo" rows="3">anima la foto de forma natural y fluida</textarea>
+        <button id="animate">Animar</button>
+        <button id="check">Chequear video</button>
+    </div>
+
     <div id="result"></div>
+
     <script>
         let lastTaskId = null;
+        let currentImageUrl = null;
 
-        document.getElementById("form").onsubmit = async (e) => {
-            e.preventDefault();
-            const result = document.getElementById("result");
-            result.innerHTML = "<p class='info'>Creando tarea...</p>";
-            const formData = new FormData(e.target);
+        document.getElementById("genImage").onclick = async () => {
+            const prompt = document.getElementById("imgPrompt").value;
+            const result = document.getElementById("imageResult");
+            result.innerHTML = "<p class='info'>Generando imagen...</p>";
             try {
-                const res = await fetch("/create", { method: "POST", body: formData });
+                const res = await fetch("/generate-image", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({prompt})
+                });
+                const data = await res.json();
+                if (data.image_url) {
+                    currentImageUrl = data.image_url;
+                    document.getElementById("imageUrl").value = data.image_url;
+                    result.innerHTML = `<img src="${data.image_url}"><br><p class="info">Imagen lista. Ahora podés animarla.</p>`;
+                } else {
+                    result.innerHTML = `<p class="error">Error: ${data.error || "No se generó imagen"}</p>`;
+                }
+            } catch (err) {
+                result.innerHTML = `<p class="error">Error: ${err.message}</p>`;
+            }
+        };
+
+        document.getElementById("animate").onclick = async () => {
+            const image_url = document.getElementById("imageUrl").value;
+            const prompt = document.getElementById("videoPrompt").value;
+            if (!image_url) {
+                document.getElementById("result").innerHTML = "<p class='error'>Primero generá una imagen.</p>";
+                return;
+            }
+            const result = document.getElementById("result");
+            result.innerHTML = "<p class='info'>Creando tarea de video...</p>";
+            try {
+                const res = await fetch("/create", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({image_url, prompt})
+                });
                 const data = await res.json();
                 if (data.task_id) {
                     lastTaskId = data.task_id;
-                    result.innerHTML = `<p class='info'>Tarea creada. ID: ${data.task_id}<br>Esperá 40-90 segundos y tocá "Chequear video".</p>`;
+                    result.innerHTML = `<p class='info'>Tarea creada. Esperá y tocá Chequear video.</p>`;
                 } else {
                     result.innerHTML = `<p class="error">Error: ${data.error || "No se creó la tarea"}</p>`;
                 }
@@ -62,7 +104,7 @@ HTML = """
 
         document.getElementById("check").onclick = async () => {
             if (!lastTaskId) {
-                document.getElementById("result").innerHTML = "<p class='error'>Primero tenés que crear una tarea.</p>";
+                document.getElementById("result").innerHTML = "<p class='error'>Primero animá.</p>";
                 return;
             }
             const result = document.getElementById("result");
@@ -76,7 +118,7 @@ HTML = """
                         <a class="download" href="${data.video_url}" download="video.mp4">Descargar video</a>
                     `;
                 } else if (data.state) {
-                    result.innerHTML = `<p class='info'>Estado: ${data.state}. Esperá un poco más y volvé a chequear.</p>`;
+                    result.innerHTML = `<p class='info'>Estado: ${data.state}. Esperá y volvé a chequear.</p>`;
                 } else {
                     result.innerHTML = `<p class="error">Error: ${data.error || "No se pudo chequear"}</p>`;
                 }
@@ -93,18 +135,52 @@ HTML = """
 def index():
     response = make_response(render_template_string(HTML))
     response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-    response.headers["Pragma"] = "no-cache"
-    response.headers["Expires"] = "0"
     return response
+
+@app.route("/generate-image", methods=["POST"])
+def generate_image():
+    data = request.json
+    prompt = data.get("prompt", "")
+    payload = {
+        "model": "alibaba/z-image-spicy-pro/text-to-image",
+        "input": {
+            "prompt": prompt,
+            "width": 1024,
+            "height": 1024
+        }
+    }
+    headers = {
+        "Authorization": f"Bearer {API_KEY}",
+        "Content-Type": "application/json",
+        "Idempotency-Key": str(uuid.uuid4())
+    }
+    try:
+        r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=60)
+        data = r.json()
+        if not r.ok:
+            return jsonify({"error": f"Error API: {data}"}), 500
+        task_id = data.get("data", {}).get("taskId") or data.get("taskId")
+        # Simple poll for image (images are faster)
+        for _ in range(15):
+            time.sleep(3)
+            status_r = requests.get(POLL_URL, params={"taskId": task_id}, headers=headers, timeout=20)
+            status = status_r.json()
+            state = status.get("data", {}).get("state") or status.get("state")
+            if state in ("succeeded", "success", "completed"):
+                output = status.get("data", {}).get("output") or {}
+                assets = output.get("assets") or []
+                if assets:
+                    return jsonify({"image_url": assets[0].get("url")})
+                return jsonify({"error": "Imagen lista pero sin URL"}), 500
+        return jsonify({"error": "Timeout generando imagen"}), 500
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 @app.route("/create", methods=["POST"])
 def create():
-    image_url = request.form.get("image_url", "").strip()
-    prompt = request.form.get("prompt", "animate this photo naturally")
-
-    if not image_url.startswith("http"):
-        return jsonify({"error": "El link tiene que empezar con http o https"}), 400
-
+    data = request.json
+    image_url = data.get("image_url")
+    prompt = data.get("prompt")
     payload = {
         "model": "minimax/h3-spicy/image-to-video",
         "input": {
@@ -114,23 +190,17 @@ def create():
             "resolution": "480p"
         }
     }
-
     headers = {
         "Authorization": f"Bearer {API_KEY}",
         "Content-Type": "application/json",
         "Idempotency-Key": str(uuid.uuid4())
     }
-
     try:
         r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=30)
         data = r.json()
         if not r.ok:
-            return jsonify({"error": f"Error API ({r.status_code}): {data}"}), 500
-
+            return jsonify({"error": f"Error API: {data}"}), 500
         task_id = data.get("data", {}).get("taskId") or data.get("taskId")
-        if not task_id:
-            return jsonify({"error": "No se recibió ID de tarea", "raw": data}), 500
-
         return jsonify({"task_id": task_id})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -138,26 +208,16 @@ def create():
 @app.route("/check")
 def check():
     task_id = request.args.get("task_id")
-    if not task_id:
-        return jsonify({"error": "Falta task_id"}), 400
-
     headers = {"Authorization": f"Bearer {API_KEY}"}
     try:
         status_r = requests.get(POLL_URL, params={"taskId": task_id}, headers=headers, timeout=20)
         status = status_r.json()
         state = status.get("data", {}).get("state") or status.get("state")
-
         if state in ("succeeded", "success", "completed"):
-            output = status.get("data", {}).get("output") or status.get("output") or {}
+            output = status.get("data", {}).get("output") or {}
             assets = output.get("assets") or []
-            if assets and isinstance(assets, list) and len(assets) > 0:
-                video_url = assets[0].get("url")
-            else:
-                video_url = output.get("url") or output.get("video_url")
-            if video_url:
-                return jsonify({"video_url": video_url, "state": state})
-            return jsonify({"error": "Video listo pero sin URL", "state": state, "raw": status}), 500
-
-        return jsonify({"state": state or "unknown", "raw": status})
+            if assets:
+                return jsonify({"video_url": assets[0].get("url"), "state": state})
+        return jsonify({"state": state or "unknown"})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
