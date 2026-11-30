@@ -25,6 +25,7 @@ HTML = """
         video { max-width: 100%; border-radius: 12px; }
         .error { color: #f87171; white-space: pre-wrap; }
         .info { color: #a78bfa; }
+        a.download { display: inline-block; margin-top: 10px; padding: 10px 16px; background: #10b981; color: #fff; border-radius: 8px; text-decoration: none; font-weight: bold; }
     </style>
 </head>
 <body>
@@ -50,7 +51,7 @@ HTML = """
                 const data = await res.json();
                 if (data.task_id) {
                     lastTaskId = data.task_id;
-                    result.innerHTML = `<p class='info'>Tarea creada. ID: ${data.task_id}<br>Esperá 30-60 segundos y tocá "Chequear video".</p>`;
+                    result.innerHTML = `<p class='info'>Tarea creada. ID: ${data.task_id}<br>Esperá 40-90 segundos y tocá "Chequear video".</p>`;
                 } else {
                     result.innerHTML = `<p class="error">Error: ${data.error || "No se creó la tarea"}</p>`;
                 }
@@ -70,7 +71,10 @@ HTML = """
                 const res = await fetch("/check?task_id=" + lastTaskId);
                 const data = await res.json();
                 if (data.video_url) {
-                    result.innerHTML = `<video controls autoplay loop src="${data.video_url}"></video><br><a href="${data.video_url}" download>Descargar video</a>`;
+                    result.innerHTML = `
+                        <video controls autoplay loop src="${data.video_url}"></video><br>
+                        <a class="download" href="${data.video_url}" download="video.mp4">Descargar video</a>
+                    `;
                 } else if (data.state) {
                     result.innerHTML = `<p class='info'>Estado: ${data.state}. Esperá un poco más y volvé a chequear.</p>`;
                 } else {
@@ -106,7 +110,7 @@ def create():
         "input": {
             "image_url": image_url,
             "prompt": prompt,
-            "duration_seconds": 10,
+            "duration_seconds": 15,
             "resolution": "480p"
         }
     }
