@@ -169,11 +169,12 @@ def generate_image():
     data_uri = f"data:image/jpeg;base64,{img_data}"
 
     payload = {
-        "model": "alibaba/qwen-image-2.1-pro/image-to-image",
+        "model": "alibaba/qwen-image-2.1-pro/edit",
         "input": {
-            "image_url": data_uri,
+            "image_urls": [data_uri],
             "prompt": prompt,
-            "strength": 0.65
+            "resolution": "1k",
+            "num_outputs": 1
         }
     }
     headers = {
