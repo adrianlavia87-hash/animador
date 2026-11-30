@@ -3,6 +3,8 @@ import base64
 import requests
 import time
 import uuid
+from io import BytesIO
+from PIL import Image
 
 app = Flask(__name__)
 
@@ -60,6 +62,15 @@ HTML = """
 </html>
 """
 
+def compress_image(image_bytes, max_size=800, quality=70):
+    img = Image.open(BytesIO(image_bytes))
+    if img.mode in ("RGBA", "P"):
+        img = img.convert("RGB")
+    img.thumbnail((max_size, max_size))
+    buffer = BytesIO()
+    img.save(buffer, format="JPEG", quality=quality, optimize=True)
+    return buffer.getvalue()
+
 @app.route("/")
 def index():
     return render_template_string(HTML)
@@ -72,8 +83,12 @@ def animate():
     photo = request.files["photo"]
     prompt = request.form.get("prompt", "animate this photo naturally")
 
-    image_b64 = base64.b64encode(photo.read()).decode("utf-8")
-    image_data = f"data:image/jpeg;base64,{image_b64}"
+    try:
+        compressed = compress_image(photo.read())
+        image_b64 = base64.b64encode(compressed).decode("utf-8")
+        image_data = f"data:image/jpeg;base64,{image_b64}"
+    except Exception as e:
+        return jsonify({"error": f"Error al procesar la imagen: {str(e)}"}), 400
 
     payload = {
         "model": "alibaba/wan-2.2-spicy/image-to-video",
