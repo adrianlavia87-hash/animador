@@ -2,12 +2,13 @@ from flask import Flask, request, jsonify, render_template_string
 import base64
 import requests
 import time
+import uuid
 
 app = Flask(__name__)
 
-API_KEY = "hk_live_1IjhSih4R_A0SC9p0nnrzl6thv828tjS"
-API_URL = "https://api.hotapi.ai/v1/w3.0-spicy/image-to-video"
-POLL_URL = "https://api.hotapi.ai/v1/tasks/"
+API_KEY = "sk-spicy-01c235971ae141eaa0e1f93bbcb7c513e51e85e3d09fe4ce"
+CREATE_URL = "https://api.spicyapi.ai/api/v1/jobs/createTask"
+POLL_URL = "https://api.spicyapi.ai/api/v1/jobs/recordInfo"
 
 HTML = """
 <!DOCTYPE html>
@@ -75,41 +76,46 @@ def animate():
     image_data = f"data:image/jpeg;base64,{image_b64}"
 
     payload = {
-        "image_url": image_data,
-        "prompt": prompt,
-        "duration_seconds": 5,
-        "resolution": "480p"
+        "model": "alibaba/wan-2.2-spicy/image-to-video",
+        "input": {
+            "image_url": image_data,
+            "prompt": prompt,
+            "duration_seconds": 5,
+            "resolution": "480p"
+        }
     }
 
     headers = {
         "Authorization": f"Bearer {API_KEY}",
-        "Content-Type": "application/json"
+        "Content-Type": "application/json",
+        "Idempotency-Key": str(uuid.uuid4())
     }
 
     try:
-        r = requests.post(API_URL, json=payload, headers=headers, timeout=60)
+        r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=60)
         r.raise_for_status()
-        task = r.json()
-        task_id = task.get("id") or task.get("task_id")
+        data = r.json()
+        task_id = data.get("data", {}).get("taskId") or data.get("taskId")
         if not task_id:
-            return jsonify({"error": "No se recibió ID de tarea", "raw": task}), 500
+            return jsonify({"error": "No se recibió ID de tarea", "raw": data}), 500
 
         for _ in range(40):
             time.sleep(3)
-            status_r = requests.get(POLL_URL + task_id, headers=headers, timeout=30)
+            status_r = requests.get(POLL_URL, params={"taskId": task_id}, headers=headers, timeout=30)
             status_r.raise_for_status()
             status = status_r.json()
-            if status.get("status") in ("succeeded", "completed", "success"):
-                output = status.get("output") or status.get("result") or {}
-                assets = output.get("assets") or output.get("videos") or []
-                if assets and isinstance(assets, list):
+            state = status.get("data", {}).get("state") or status.get("state")
+            if state in ("succeeded", "success", "completed"):
+                output = status.get("data", {}).get("output") or status.get("output") or {}
+                assets = output.get("assets") or []
+                if assets and isinstance(assets, list) and len(assets) > 0:
                     video_url = assets[0].get("url")
                 else:
-                    video_url = output.get("url") or status.get("video_url")
+                    video_url = output.get("url") or output.get("video_url")
                 if video_url:
                     return jsonify({"video_url": video_url})
                 return jsonify({"error": "Video listo pero sin URL", "raw": status}), 500
-            if status.get("status") in ("failed", "error"):
+            if state in ("failed", "error", "expired"):
                 return jsonify({"error": "La generación falló", "raw": status}), 500
 
         return jsonify({"error": "Tiempo de espera agotado"}), 500
