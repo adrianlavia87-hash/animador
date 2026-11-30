@@ -1,3 +1,4 @@
+
 from flask import Flask, request, jsonify, render_template_string, make_response
 import requests
 import uuid
@@ -39,7 +40,8 @@ HTML = """
         <h3>1. Editar imagen</h3>
         <input type="file" id="photo" accept="image/*">
         <textarea id="imgPrompt" placeholder="Ej: ponerla en cuatro con amante negro y verga grande" rows="3"></textarea>
-        <button id="genImage">Generar imagen editada</button>
+        <button id="genImage">Generar imagen</button>
+        <button id="checkImage">Chequear imagen</button>
         <div id="imageResult"></div>
     </div>
 
@@ -54,25 +56,44 @@ HTML = """
     <div id="result"></div>
 
     <script>
-        let lastTaskId = null;
+        let lastImageTaskId = null;
+        let lastVideoTaskId = null;
 
         document.getElementById("genImage").onclick = async () => {
             const file = document.getElementById("photo").files[0];
             const prompt = document.getElementById("imgPrompt").value;
             if (!file) { alert("Elegí una foto"); return; }
             const result = document.getElementById("imageResult");
-            result.innerHTML = "<p class='info'>Generando...</p>";
+            result.innerHTML = "<p class='info'>Creando tarea de imagen...</p>";
             const formData = new FormData();
             formData.append("photo", file);
             formData.append("prompt", prompt);
             try {
                 const res = await fetch("/generate-image", { method: "POST", body: formData });
                 const data = await res.json();
+                if (data.task_id) {
+                    lastImageTaskId = data.task_id;
+                    result.innerHTML = "<p class='info'>Tarea creada. Esperá y tocá Chequear imagen.</p>";
+                } else {
+                    result.innerHTML = `<p class="error">${data.error || "Error"}</p>`;
+                }
+            } catch (err) {
+                result.innerHTML = `<p class="error">${err.message}</p>`;
+            }
+        };
+
+        document.getElementById("checkImage").onclick = async () => {
+            if (!lastImageTaskId) return;
+            const result = document.getElementById("imageResult");
+            result.innerHTML = "<p class='info'>Chequeando imagen...</p>";
+            try {
+                const res = await fetch("/check-image?task_id=" + lastImageTaskId);
+                const data = await res.json();
                 if (data.image_url) {
                     document.getElementById("imageUrl").value = data.image_url;
                     result.innerHTML = `<img src="${data.image_url}"><p class="info">Lista. Ahora animá.</p>`;
                 } else {
-                    result.innerHTML = `<p class="error">${data.error || "Error"}</p>`;
+                    result.innerHTML = `<p class='info'>Estado: ${data.state || "esperando"}</p>`;
                 }
             } catch (err) {
                 result.innerHTML = `<p class="error">${err.message}</p>`;
@@ -93,7 +114,7 @@ HTML = """
                 });
                 const data = await res.json();
                 if (data.task_id) {
-                    lastTaskId = data.task_id;
+                    lastVideoTaskId = data.task_id;
                     result.innerHTML = "<p class='info'>Tarea creada. Chequeá en unos segundos.</p>";
                 } else {
                     result.innerHTML = `<p class="error">${data.error || "Error"}</p>`;
@@ -104,11 +125,11 @@ HTML = """
         };
 
         document.getElementById("check").onclick = async () => {
-            if (!lastTaskId) return;
+            if (!lastVideoTaskId) return;
             const result = document.getElementById("result");
             result.innerHTML = "<p class='info'>Chequeando...</p>";
             try {
-                const res = await fetch("/check?task_id=" + lastTaskId);
+                const res = await fetch("/check?task_id=" + lastVideoTaskId);
                 const data = await res.json();
                 if (data.video_url) {
                     result.innerHTML = `<video controls autoplay loop src="${data.video_url}"></video><br><a class="download" href="${data.video_url}" download>Descargar</a>`;
@@ -161,22 +182,29 @@ def generate_image():
         "Idempotency-Key": str(uuid.uuid4())
     }
     try:
-        r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=60)
+        r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=30)
         data = r.json()
         if not r.ok:
             return jsonify({"error": str(data)}), 500
         task_id = data.get("data", {}).get("taskId") or data.get("taskId")
-        for _ in range(20):
-            time.sleep(3)
-            status_r = requests.get(POLL_URL, params={"taskId": task_id}, headers=headers, timeout=20)
-            status = status_r.json()
-            state = status.get("data", {}).get("state") or status.get("state")
-            if state in ("succeeded", "success", "completed"):
-                output = status.get("data", {}).get("output") or {}
-                assets = output.get("assets") or []
-                if assets:
-                    return jsonify({"image_url": assets[0].get("url")})
-        return jsonify({"error": "Timeout"}), 500
+        return jsonify({"task_id": task_id})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/check-image")
+def check_image():
+    task_id = request.args.get("task_id")
+    headers = {"Authorization": f"Bearer {API_KEY}"}
+    try:
+        status_r = requests.get(POLL_URL, params={"taskId": task_id}, headers=headers, timeout=20)
+        status = status_r.json()
+        state = status.get("data", {}).get("state") or status.get("state")
+        if state in ("succeeded", "success", "completed"):
+            output = status.get("data", {}).get("output") or {}
+            assets = output.get("assets") or []
+            if assets:
+                return jsonify({"image_url": assets[0].get("url"), "state": state})
+        return jsonify({"state": state or "unknown"})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
