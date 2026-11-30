@@ -1,8 +1,6 @@
-
 from flask import Flask, request, jsonify, render_template_string, make_response
 import requests
 import uuid
-import base64
 import time
 from PIL import Image
 import io
@@ -12,6 +10,7 @@ app = Flask(__name__)
 API_KEY = "sk-spicy-01c235971ae141eaa0e1f93bbcb7c513e51e85e3d09fe4ce"
 CREATE_URL = "https://api.spicyapi.ai/api/v1/jobs/createTask"
 POLL_URL = "https://api.spicyapi.ai/api/v1/jobs/recordInfo"
+UPLOAD_URL = "https://api.spicyapi.ai/api/v1/common/upload-url"
 
 HTML = """
 <!DOCTYPE html>
@@ -64,7 +63,7 @@ HTML = """
             const prompt = document.getElementById("imgPrompt").value;
             if (!file) { alert("Elegí una foto"); return; }
             const result = document.getElementById("imageResult");
-            result.innerHTML = "<p class='info'>Creando tarea de imagen...</p>";
+            result.innerHTML = "<p class='info'>Subiendo y creando tarea...</p>";
             const formData = new FormData();
             formData.append("photo", file);
             formData.append("prompt", prompt);
@@ -151,12 +150,31 @@ def index():
     response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     return response
 
-def resize_image(image_bytes, max_size=800):
+def resize_image(image_bytes, max_size=1024):
     img = Image.open(io.BytesIO(image_bytes))
     img.thumbnail((max_size, max_size))
     output = io.BytesIO()
-    img.save(output, format="JPEG", quality=70)
+    img.save(output, format="JPEG", quality=80)
     return output.getvalue()
+
+def upload_to_spicy(image_bytes):
+    headers = {"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"}
+    ticket_r = requests.post(UPLOAD_URL, json={"contentType": "image/jpeg", "bytes": len(image_bytes)}, headers=headers, timeout=30)
+    ticket = ticket_r.json()
+    if not ticket_r.ok:
+        raise Exception(f"Ticket error: {ticket}")
+    upload_url = ticket["data"]["uploadUrl"]
+    file_id = ticket["data"]["fileId"]
+    put_headers = ticket["data"].get("headers", {})
+    put_headers["Content-Type"] = "image/jpeg"
+    put_r = requests.put(upload_url, data=image_bytes, headers=put_headers, timeout=60)
+    if not put_r.ok:
+        raise Exception(f"PUT error: {put_r.status_code}")
+    commit_r = requests.post(f"https://api.spicyapi.ai/api/v1/files/{file_id}/commit", headers=headers, timeout=30)
+    commit = commit_r.json()
+    if not commit_r.ok:
+        raise Exception(f"Commit error: {commit}")
+    return commit["data"]["uri"]
 
 @app.route("/generate-image", methods=["POST"])
 def generate_image():
@@ -165,13 +183,15 @@ def generate_image():
     photo = request.files["photo"]
     prompt = request.form.get("prompt", "")
     img_bytes = resize_image(photo.read())
-    img_data = base64.b64encode(img_bytes).decode()
-    data_uri = f"data:image/jpeg;base64,{img_data}"
+    try:
+        spicy_uri = upload_to_spicy(img_bytes)
+    except Exception as e:
+        return jsonify({"error": f"Error subiendo foto: {str(e)}"}), 500
 
     payload = {
         "model": "alibaba/qwen-image-2.1-pro/edit",
         "input": {
-            "image_urls": [data_uri],
+            "image_urls": [spicy_uri],
             "prompt": prompt,
             "resolution": "1k",
             "num_outputs": 1
