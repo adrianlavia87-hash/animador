@@ -91,11 +91,10 @@ def animate():
         return jsonify({"error": f"Error al procesar la imagen: {str(e)}"}), 400
 
     payload = {
-        "model": "alibaba/wan-2.2-spicy/image-to-video",
-        "input": {
+        "model": "minimax/h3/image-to-video",        "input": {
             "image_url": image_data,
             "prompt": prompt,
-            "duration_seconds": 5,
+            "duration_seconds": 10,
             "resolution": "480p"
         }
     }
