@@ -1,16 +1,13 @@
-from flask import Flask, request, jsonify, render_template_string, make_response
-import requests
+import os
 import uuid
-import time
-from PIL import Image
-import io
+import requests
+from flask import Flask, request, jsonify, render_template_string
 
 app = Flask(__name__)
 
-API_KEY = "sk-spicy-01c235971ae141eaa0e1f93bbcb7c513e51e85e3d09fe4ce"
+API_KEY = os.environ.get("SPICY_API_KEY", "")
 CREATE_URL = "https://api.spicyapi.ai/api/v1/jobs/createTask"
 POLL_URL = "https://api.spicyapi.ai/api/v1/jobs/recordInfo"
-UPLOAD_URL = "https://api.spicyapi.ai/api/v1/common/upload-url"
 
 HTML = """
 <!DOCTYPE html>
@@ -20,125 +17,115 @@ HTML = """
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Animador Personal</title>
     <style>
-        body { font-family: system-ui, sans-serif; max-width: 600px; margin: 20px auto; padding: 15px; background: #0f0f0f; color: #eee; }
-        h1 { text-align: center; font-size: 1.6rem; }
-        .section { background: #1a1a1a; padding: 16px; border-radius: 12px; margin-bottom: 16px; }
-        input, textarea, button { width: 100%; padding: 12px; margin: 8px 0; border-radius: 8px; border: 1px solid #333; background: #111; color: #fff; box-sizing: border-box; font-size: 16px; }
-        button { background: #7c3aed; cursor: pointer; font-weight: bold; }
-        #result, #imageResult { margin-top: 10px; text-align: center; }
-        video, img { max-width: 100%; border-radius: 12px; }
-        .error { color: #f87171; }
-        .info { color: #a78bfa; }
-        a.download { display: inline-block; margin-top: 10px; padding: 10px 16px; background: #10b981; color: #fff; border-radius: 8px; text-decoration: none; }
+        body { font-family: Arial, sans-serif; max-width: 600px; margin: 40px auto; padding: 20px; background: #111; color: #eee; }
+        h1 { text-align: center; color: #ff4d4d; }
+        label { display: block; margin-top: 15px; font-weight: bold; }
+        input, textarea, select { width: 100%; padding: 10px; margin-top: 5px; border-radius: 6px; border: 1px solid #444; background: #222; color: #eee; }
+        button { margin-top: 20px; padding: 12px 20px; background: #ff4d4d; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 16px; width: 100%; }
+        button:disabled { background: #666; }
+        #status { margin-top: 20px; min-height: 40px; }
+        video { width: 100%; margin-top: 20px; border-radius: 8px; }
+        .download { display: inline-block; margin-top: 10px; padding: 10px 20px; background: #28a745; color: white; text-decoration: none; border-radius: 6px; }
+        .mode { margin: 10px 0; }
     </style>
 </head>
 <body>
     <h1>Animador Personal</h1>
 
-    <div class="section">
-        <h3>1. Editar imagen</h3>
-        <input type="file" id="photo" accept="image/*">
-        <textarea id="imgPrompt" placeholder="Ej: ponerla en cuatro con amante negro y verga grande" rows="3"></textarea>
-        <button id="genImage">Generar imagen</button>
-        <button id="checkImage">Chequear imagen</button>
-        <div id="imageResult"></div>
+    <div class="mode">
+        <label><input type="radio" name="mode" value="image" checked> Con foto (Image-to-Video)</label>
+        <label><input type="radio" name="mode" value="text"> Solo texto (Text-to-Video)</label>
     </div>
 
-    <div class="section">
-        <h3>2. Animar</h3>
-        <input type="text" id="imageUrl" placeholder="Link de la imagen editada" readonly>
-        <textarea id="videoPrompt" placeholder="Prompt del video" rows="3">anima la foto de forma natural y fluida</textarea>
-        <button id="animate">Animar</button>
-        <button id="check">Chequear video</button>
-    </div>
+    <form id="form">
+        <div id="imageFields">
+            <label>URL de la imagen:</label>
+            <input type="url" id="image_url" placeholder="https://ejemplo.com/foto.jpg">
+        </div>
 
+        <label>Prompt:</label>
+        <textarea id="prompt" rows="4" placeholder="Describe el movimiento, diálogo y acción..."></textarea>
+
+        <label>Duración (segundos):</label>
+        <select id="duration">
+            <option value="5">5</option>
+            <option value="10">10</option>
+            <option value="15" selected>15</option>
+        </select>
+
+        <button type="submit" id="btnAnimar">Animar</button>
+    </form>
+
+    <div id="status"></div>
     <div id="result"></div>
 
     <script>
-        let lastImageTaskId = null;
-        let lastVideoTaskId = null;
+        const form = document.getElementById("form");
+        const status = document.getElementById("status");
+        const result = document.getElementById("result");
+        const imageFields = document.getElementById("imageFields");
+        let currentTask = null;
 
-        document.getElementById("genImage").onclick = async () => {
-            const file = document.getElementById("photo").files[0];
-            const prompt = document.getElementById("imgPrompt").value;
-            if (!file) { alert("Elegí una foto"); return; }
-            const result = document.getElementById("imageResult");
-            result.innerHTML = "<p class='info'>Subiendo y creando tarea...</p>";
-            const formData = new FormData();
-            formData.append("photo", file);
-            formData.append("prompt", prompt);
-            try {
-                const res = await fetch("/generate-image", { method: "POST", body: formData });
-                const data = await res.json();
-                if (data.task_id) {
-                    lastImageTaskId = data.task_id;
-                    result.innerHTML = "<p class='info'>Tarea creada. Esperá y tocá Chequear imagen.</p>";
-                } else {
-                    result.innerHTML = `<p class="error">${data.error || "Error"}</p>`;
-                }
-            } catch (err) {
-                result.innerHTML = `<p class="error">${err.message}</p>`;
-            }
-        };
+        document.querySelectorAll('input[name="mode"]').forEach(radio => {
+            radio.addEventListener("change", () => {
+                imageFields.style.display = radio.value === "image" ? "block" : "none";
+            });
+        });
 
-        document.getElementById("checkImage").onclick = async () => {
-            if (!lastImageTaskId) return;
-            const result = document.getElementById("imageResult");
-            result.innerHTML = "<p class='info'>Chequeando imagen...</p>";
-            try {
-                const res = await fetch("/check-image?task_id=" + lastImageTaskId);
-                const data = await res.json();
-                if (data.image_url) {
-                    document.getElementById("imageUrl").value = data.image_url;
-                    result.innerHTML = `<img src="${data.image_url}"><p class="info">Lista. Ahora animá.</p>`;
-                } else {
-                    result.innerHTML = `<p class='info'>Estado: ${data.state || "esperando"}</p>`;
-                }
-            } catch (err) {
-                result.innerHTML = `<p class="error">${err.message}</p>`;
-            }
-        };
+        form.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const mode = document.querySelector('input[name="mode"]:checked').value;
+            const prompt = document.getElementById("prompt").value.trim();
+            const duration = document.getElementById("duration").value;
+            const image_url = document.getElementById("image_url").value.trim();
 
-        document.getElementById("animate").onclick = async () => {
-            const image_url = document.getElementById("imageUrl").value;
-            const prompt = document.getElementById("videoPrompt").value;
-            if (!image_url) { alert("Primero generá la imagen"); return; }
-            const result = document.getElementById("result");
-            result.innerHTML = "<p class='info'>Creando video...</p>";
+            if (!prompt) return alert("Escribí un prompt");
+            if (mode === "image" && !image_url) return alert("Pegá la URL de la imagen");
+
+            status.innerHTML = "Creando tarea...";
+            result.innerHTML = "";
+            document.getElementById("btnAnimar").disabled = true;
+
             try {
                 const res = await fetch("/create", {
                     method: "POST",
-                    headers: {"Content-Type": "application/json"},
-                    body: JSON.stringify({image_url, prompt})
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ mode, prompt, duration, image_url })
                 });
                 const data = await res.json();
                 if (data.task_id) {
-                    lastVideoTaskId = data.task_id;
-                    result.innerHTML = "<p class='info'>Tarea creada. Chequeá en unos segundos.</p>";
+                    currentTask = data.task_id;
+                    status.innerHTML = `Tarea creada: ${currentTask}<br><button onclick="check()">Chequear video</button>`;
                 } else {
-                    result.innerHTML = `<p class="error">${data.error || "Error"}</p>`;
+                    status.innerHTML = "Error: " + JSON.stringify(data);
                 }
             } catch (err) {
-                result.innerHTML = `<p class="error">${err.message}</p>`;
+                status.innerHTML = "Error de red: " + err.message;
             }
-        };
+            document.getElementById("btnAnimar").disabled = false;
+        });
 
-        document.getElementById("check").onclick = async () => {
-            if (!lastVideoTaskId) return;
-            const result = document.getElementById("result");
-            result.innerHTML = "<p class='info'>Chequeando...</p>";
+        async function check() {
+            if (!currentTask) return;
+            status.innerHTML = "Chequeando...";
             try {
-                const res = await fetch("/check?task_id=" + lastVideoTaskId);
+                const res = await fetch("/check?task_id=" + currentTask);
                 const data = await res.json();
                 if (data.video_url) {
-                    result.innerHTML = `<video controls autoplay loop src="${data.video_url}"></video><br><a class="download" href="${data.video_url}" download>Descargar</a>`;
+                    status.innerHTML = "¡Listo!";
+                    result.innerHTML = `
+                        <video controls src="${data.video_url}"></video>
+                        <br><a class="download" href="${data.video_url}" download="video.mp4">Descargar video</a>
+                    `;
+                } else if (data.status) {
+                    status.innerHTML = "Estado: " + data.status + " <button onclick='check()'>Chequear de nuevo</button>";
                 } else {
-                    result.innerHTML = `<p class='info'>Estado: ${data.state || "esperando"}</p>`;
+                    status.innerHTML = "Respuesta: " + JSON.stringify(data);
                 }
             } catch (err) {
-                result.innerHTML = `<p class="error">${err.message}</p>`;
+                status.innerHTML = "Error: " + err.message;
             }
-        };
+        }
     </script>
 </body>
 </html>
@@ -146,129 +133,69 @@ HTML = """
 
 @app.route("/")
 def index():
-    response = make_response(render_template_string(HTML))
-    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-    return response
-
-def resize_image(image_bytes, max_size=1024):
-    img = Image.open(io.BytesIO(image_bytes))
-    img.thumbnail((max_size, max_size))
-    output = io.BytesIO()
-    img.save(output, format="JPEG", quality=80)
-    return output.getvalue()
-
-def upload_to_spicy(image_bytes):
-    headers = {"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"}
-    ticket_r = requests.post(UPLOAD_URL, json={"contentType": "image/jpeg", "bytes": len(image_bytes)}, headers=headers, timeout=30)
-    ticket = ticket_r.json()
-    if not ticket_r.ok:
-        raise Exception(f"Ticket error: {ticket}")
-    upload_url = ticket["data"]["uploadUrl"]
-    file_id = ticket["data"]["fileId"]
-    put_headers = ticket["data"].get("headers", {})
-    put_headers["Content-Type"] = "image/jpeg"
-    put_r = requests.put(upload_url, data=image_bytes, headers=put_headers, timeout=60)
-    if not put_r.ok:
-        raise Exception(f"PUT error: {put_r.status_code}")
-    commit_r = requests.post(f"https://api.spicyapi.ai/api/v1/files/{file_id}/commit", headers=headers, timeout=30)
-    commit = commit_r.json()
-    if not commit_r.ok:
-        raise Exception(f"Commit error: {commit}")
-    return commit["data"]["uri"]
-
-@app.route("/generate-image", methods=["POST"])
-def generate_image():
-    if "photo" not in request.files:
-        return jsonify({"error": "Falta la foto"}), 400
-    photo = request.files["photo"]
-    prompt = request.form.get("prompt", "")
-    img_bytes = resize_image(photo.read())
-    try:
-        spicy_uri = upload_to_spicy(img_bytes)
-    except Exception as e:
-        return jsonify({"error": f"Error subiendo foto: {str(e)}"}), 500
-
-    payload = {
-        "model": "alibaba/qwen-image-2.1-pro/edit",
-        "input": {
-            "image_urls": [spicy_uri],
-            "prompt": prompt,
-            "resolution": "1k",
-            "num_outputs": 1
-        }
-    }
-    headers = {
-        "Authorization": f"Bearer {API_KEY}",
-        "Content-Type": "application/json",
-        "Idempotency-Key": str(uuid.uuid4())
-    }
-    try:
-        r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=30)
-        data = r.json()
-        if not r.ok:
-            return jsonify({"error": str(data)}), 500
-        task_id = data.get("data", {}).get("taskId") or data.get("taskId")
-        return jsonify({"task_id": task_id})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-@app.route("/check-image")
-def check_image():
-    task_id = request.args.get("task_id")
-    headers = {"Authorization": f"Bearer {API_KEY}"}
-    try:
-        status_r = requests.get(POLL_URL, params={"taskId": task_id}, headers=headers, timeout=20)
-        status = status_r.json()
-        state = status.get("data", {}).get("state") or status.get("state")
-        if state in ("succeeded", "success", "completed"):
-            output = status.get("data", {}).get("output") or {}
-            assets = output.get("assets") or []
-            if assets:
-                return jsonify({"image_url": assets[0].get("url"), "state": state})
-        return jsonify({"state": state or "unknown"})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    return render_template_string(HTML)
 
 @app.route("/create", methods=["POST"])
 def create():
-    data = request.json
+    data = request.get_json()
+    mode = data.get("mode", "image")
+    prompt = data.get("prompt", "")
+    duration = int(data.get("duration", 15))
+    image_url = data.get("image_url", "")
+
+    if not API_KEY:
+        return jsonify({"error": "API key no configurada"}), 500
+
     payload = {
-        "model": "minimax/h3-spicy/image-to-video",
         "input": {
-            "image_url": data.get("image_url"),
-            "prompt": data.get("prompt"),
-            "duration_seconds": 15,
-            "resolution": "480p"
+            "prompt": prompt,
+            "duration_seconds": duration,
+            "resolution": "480p",
+            "generate_audio": True
         }
     }
+
+    if mode == "image":
+        payload["model"] = "alibaba/wan-3.0/image-to-video"
+        payload["input"]["image_url"] = image_url
+    else:
+        payload["model"] = "alibaba/wan-3.0/text-to-video"
+
     headers = {
         "Authorization": f"Bearer {API_KEY}",
         "Content-Type": "application/json",
         "Idempotency-Key": str(uuid.uuid4())
     }
+
     try:
         r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=30)
-        data = r.json()
-        if not r.ok:
-            return jsonify({"error": str(data)}), 500
-        task_id = data.get("data", {}).get("taskId") or data.get("taskId")
-        return jsonify({"task_id": task_id})
+        r.raise_for_status()
+        task_id = r.json().get("taskId") or r.json().get("data", {}).get("taskId")
+        if task_id:
+            return jsonify({"task_id": task_id})
+        return jsonify({"error": "No se obtuvo taskId", "response": r.text}), 500
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
 @app.route("/check")
 def check():
     task_id = request.args.get("task_id")
+    if not task_id:
+        return jsonify({"error": "Falta task_id"}), 400
+
     headers = {"Authorization": f"Bearer {API_KEY}"}
     try:
-        status_r = requests.get(POLL_URL, params={"taskId": task_id}, headers=headers, timeout=20)
-        status = status_r.json()
-        state = status.get("data", {}).get("state") or status.get("state")
-        if state in ("succeeded", "success", "completed"):
-            output = status.get("data", {}).get("output") or {}
-            assets = output.get("assets") or []
+        r = requests.get(f"{POLL_URL}?taskId={task_id}", headers=headers, timeout=30)
+        r.raise_for_status()
+        info = r.json()
+        state = info.get("state") or info.get("data", {}).get("state")
+        if state in ("succeeded", "completed"):
+            assets = info.get("output", {}).get("assets") or info.get("data", {}).get("output", {}).get("assets") or []
             if assets:
-                return jsonify({"video_url": assets[0].get("url"), "state": state})
-        return jsonify({"state": state or "unknown"})
+                return jsonify({"video_url": assets[0].get("url"), "status": state})
+        return jsonify({"status": state or "pending"})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
