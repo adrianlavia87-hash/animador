@@ -21,7 +21,7 @@ HTML = """
         input, textarea, button { width: 100%; padding: 12px; margin: 8px 0; border-radius: 8px; border: none; font-size: 16px; box-sizing: border-box; }
         button { background: #e74c3c; color: white; font-weight: bold; cursor: pointer; }
         button:disabled { background: #555; }
-        #status { margin-top: 15px; white-space: pre-wrap; }
+        #status { margin-top: 15px; white-space: pre-wrap; font-size: 14px; }
         video { width: 100%; margin-top: 15px; border-radius: 8px; }
         a.download { display: block; text-align: center; background: #2ecc71; color: white; padding: 12px; border-radius: 8px; text-decoration: none; margin-top: 10px; }
     </style>
@@ -29,11 +29,11 @@ HTML = """
 <body>
     <h2>Animador Personal</h2>
     <form id="form">
-        <input type="text" id="image_url" placeholder="URL de la imagen (https://i.imgur.com/...)" required>
+        <input type="text" id="image_url" placeholder="URL de la imagen" required>
         <textarea id="prompt" placeholder="Prompt..." rows="5" required></textarea>
         <button type="submit" id="btn">Generar</button>
     </form>
-    <button id="checkBtn" style="display:none; background:#8e44ad;">Chequear video</button>
+    <button id="checkBtn" style="display:none; background:#8e44ad; margin-top:10px;">Chequear video</button>
     <div id="status"></div>
     <div id="result"></div>
 
@@ -49,42 +49,51 @@ HTML = """
             statusDiv.textContent = "Creando tarea...";
             resultDiv.innerHTML = "";
             checkBtn.style.display = "none";
+            taskId = null;
 
             const image_url = document.getElementById("image_url").value;
             const prompt = document.getElementById("prompt").value;
 
-            const res = await fetch("/create", {
-                method: "POST",
-                headers: {"Content-Type": "application/json"},
-                body: JSON.stringify({ image_url, prompt })
-            });
+            try {
+                const res = await fetch("/create", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({ image_url, prompt })
+                });
 
-            const data = await res.json();
-            if (data.task_id) {
-                taskId = data.task_id;
-                statusDiv.textContent = "Tarea creada. Esperá unos segundos y apretá Chequear video.";
-                checkBtn.style.display = "block";
-            } else {
-                statusDiv.textContent = "Error: " + JSON.stringify(data, null, 2);
+                const data = await res.json();
+                statusDiv.textContent = "Respuesta:\\n" + JSON.stringify(data, null, 2);
+
+                if (data.task_id) {
+                    taskId = data.task_id;
+                    statusDiv.textContent = "Tarea creada: " + taskId + "\\nEsperá 20-30 segundos y apretá Chequear video.";
+                    checkBtn.style.display = "block";
+                } else {
+                    statusDiv.textContent = "No se creó la tarea:\\n" + JSON.stringify(data, null, 2);
+                }
+            } catch (err) {
+                statusDiv.textContent = "Error de conexión: " + err.message;
             }
         };
 
         checkBtn.onclick = async () => {
             if (!taskId) return;
             statusDiv.textContent = "Chequeando...";
-            const res = await fetch("/check?task_id=" + taskId);
-            const data = await res.json();
+            try {
+                const res = await fetch("/check?task_id=" + taskId);
+                const data = await res.json();
 
-            if (data.video_url) {
-                statusDiv.textContent = "¡Listo!";
-                resultDiv.innerHTML = `
-                    <video controls src="${data.video_url}"></video>
-                    <a class="download" href="${data.video_url}" download="video.mp4">Descargar video</a>
-                `;
-            } else if (data.status) {
-                statusDiv.textContent = "Estado: " + data.status + "\\nSeguí chequeando en un rato.";
-            } else {
-                statusDiv.textContent = "Error: " + JSON.stringify(data, null, 2);
+                if (data.video_url) {
+                    statusDiv.textContent = "¡Listo!";
+                    resultDiv.innerHTML = `
+                        <video controls src="${data.video_url}"></video>
+                        <a class="download" href="${data.video_url}" download="video.mp4">Descargar video</a>
+                    `;
+                } else {
+                    statusDiv.textContent = "Estado: " + (data.status || "procesando") + "\\n\\n" + JSON.stringify(data, null, 2);
+                }
+            } catch (err) {
+                statusDiv.textContent = "Error: " + err.message;
             }
         };
     </script>
@@ -122,14 +131,17 @@ def create():
             "Idempotency-Key": str(uuid.uuid4())
         }
 
-        r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=30)
+        r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=60)
         resp = r.json()
 
-        if r.status_code in (200, 202) or (isinstance(resp, dict) and resp.get("data", {}).get("taskId")):
-            task_id = resp.get("data", {}).get("taskId") or resp.get("taskId")
-            return jsonify({"task_id": task_id})
+        task_id = None
+        if isinstance(resp, dict):
+            task_id = (resp.get("data") or {}).get("taskId") or resp.get("taskId")
+
+        if task_id:
+            return jsonify({"task_id": task_id, "raw": resp})
         else:
-            return jsonify({"error": resp}), 400
+            return jsonify({"error": "No se encontró taskId", "raw": resp}), 400
 
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -152,14 +164,16 @@ def check():
             output = data.get("output") or data.get("assets") or {}
             video_url = None
             if isinstance(output, dict):
-                video_url = output.get("video_url") or output.get("url") or (output.get("videos") or [{}])[0].get("url")
-            elif isinstance(output, list) and len(output) > 0:
+                video_url = output.get("video_url") or output.get("url")
+                if not video_url and output.get("videos"):
+                    video_url = output["videos"][0].get("url")
+            elif isinstance(output, list) and output:
                 video_url = output[0].get("url") or output[0].get("video_url")
             if not video_url:
                 video_url = data.get("videoUrl") or data.get("resultUrl")
-            return jsonify({"video_url": video_url, "status": state})
+            return jsonify({"video_url": video_url, "status": state, "raw": resp})
         else:
-            return jsonify({"status": state or "processing"})
+            return jsonify({"status": state or "processing", "raw": resp})
 
     except Exception as e:
         return jsonify({"error": str(e)}), 500
