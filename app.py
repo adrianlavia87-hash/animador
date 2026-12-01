@@ -5,128 +5,85 @@ from flask import Flask, request, jsonify, render_template_string
 
 app = Flask(__name__)
 
-API_KEY = os.environ.get("SPICY_API_KEY", "")
+SPICY_API_KEY = os.environ.get("SPICY_API_KEY", "TU_API_KEY_AQUI")
 CREATE_URL = "https://api.spicyapi.ai/api/v1/jobs/createTask"
 POLL_URL = "https://api.spicyapi.ai/api/v1/jobs/recordInfo"
 
 HTML = """
 <!DOCTYPE html>
-<html lang="es">
+<html>
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Animador Personal</title>
     <style>
-        body { font-family: Arial, sans-serif; max-width: 600px; margin: 40px auto; padding: 20px; background: #111; color: #eee; }
-        h1 { text-align: center; color: #ff4d4d; }
-        label { display: block; margin-top: 15px; font-weight: bold; }
-        input, textarea, select { width: 100%; padding: 10px; margin-top: 5px; border-radius: 6px; border: 1px solid #444; background: #222; color: #eee; }
-        button { margin-top: 20px; padding: 12px 20px; background: #ff4d4d; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 16px; width: 100%; }
-        button:disabled { background: #666; }
-        #status { margin-top: 20px; min-height: 40px; }
-        video { width: 100%; margin-top: 20px; border-radius: 8px; }
-        .download { display: inline-block; margin-top: 10px; padding: 10px 20px; background: #28a745; color: white; text-decoration: none; border-radius: 6px; }
-        .mode { margin: 10px 0; }
+        body { font-family: system-ui, sans-serif; max-width: 500px; margin: 40px auto; padding: 20px; background: #111; color: #eee; }
+        input, textarea, button { width: 100%; padding: 12px; margin: 8px 0; border-radius: 8px; border: none; font-size: 16px; }
+        button { background: #ff2d55; color: white; font-weight: bold; cursor: pointer; }
+        button:disabled { opacity: 0.5; }
+        #status { margin-top: 20px; }
+        video { width: 100%; margin-top: 20px; border-radius: 12px; }
+        .download { display: inline-block; margin-top: 12px; background: #0a84ff; color: white; padding: 12px 20px; border-radius: 8px; text-decoration: none; font-weight: bold; }
     </style>
 </head>
 <body>
-    <h1>Animador Personal</h1>
-
-    <div class="mode">
-        <label><input type="radio" name="mode" value="image" checked> Con foto (Image-to-Video)</label>
-        <label><input type="radio" name="mode" value="text"> Solo texto (Text-to-Video)</label>
-    </div>
-
-    <form id="form">
-        <div id="imageFields">
-            <label>URL de la imagen:</label>
-            <input type="url" id="image_url" placeholder="https://ejemplo.com/foto.jpg">
-        </div>
-
-        <label>Prompt:</label>
-        <textarea id="prompt" rows="4" placeholder="Describe el movimiento, diálogo y acción..."></textarea>
-
-        <label>Duración (segundos):</label>
-        <select id="duration">
-            <option value="5">5</option>
-            <option value="10">10</option>
-            <option value="15" selected>15</option>
-        </select>
-
-        <button type="submit" id="btnAnimar">Animar</button>
-    </form>
-
+    <h2>Animador Personal</h2>
+    <input id="image_url" placeholder="URL de la imagen (opcional)">
+    <textarea id="prompt" rows="4" placeholder="Escribí lo que querés que pase..."></textarea>
+    <button id="btnCreate" onclick="crear()">Animar</button>
+    <button id="btnCheck" onclick="chequear()" disabled>Chequear video</button>
     <div id="status"></div>
     <div id="result"></div>
 
-    <script>
-        const form = document.getElementById("form");
-        const status = document.getElementById("status");
-        const result = document.getElementById("result");
-        const imageFields = document.getElementById("imageFields");
-        let currentTask = null;
+<script>
+let taskId = null;
 
-        document.querySelectorAll('input[name="mode"]').forEach(radio => {
-            radio.addEventListener("change", () => {
-                imageFields.style.display = radio.value === "image" ? "block" : "none";
-            });
-        });
+async function crear() {
+    const image_url = document.getElementById('image_url').value.trim();
+    const prompt = document.getElementById('prompt').value.trim();
+    if (!prompt) { alert('Escribí un prompt'); return; }
 
-        form.addEventListener("submit", async (e) => {
-            e.preventDefault();
-            const mode = document.querySelector('input[name="mode"]:checked').value;
-            const prompt = document.getElementById("prompt").value.trim();
-            const duration = document.getElementById("duration").value;
-            const image_url = document.getElementById("image_url").value.trim();
+    document.getElementById('btnCreate').disabled = true;
+    document.getElementById('status').innerText = 'Creando tarea...';
 
-            if (!prompt) return alert("Escribí un prompt");
-            if (mode === "image" && !image_url) return alert("Pegá la URL de la imagen");
+    const res = await fetch('/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image_url, prompt })
+    });
+    const data = await res.json();
 
-            status.innerHTML = "Creando tarea...";
-            result.innerHTML = "";
-            document.getElementById("btnAnimar").disabled = true;
+    if (data.task_id) {
+        taskId = data.task_id;
+        document.getElementById('status').innerText = 'Tarea creada. Esperá unos segundos y apretá "Chequear video".';
+        document.getElementById('btnCheck').disabled = false;
+    } else {
+        document.getElementById('status').innerText = 'Error: ' + JSON.stringify(data);
+        document.getElementById('btnCreate').disabled = false;
+    }
+}
 
-            try {
-                const res = await fetch("/create", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ mode, prompt, duration, image_url })
-                });
-                const data = await res.json();
-                if (data.task_id) {
-                    currentTask = data.task_id;
-                    status.innerHTML = `Tarea creada: ${currentTask}<br><button onclick="check()">Chequear video</button>`;
-                } else {
-                    status.innerHTML = "Error: " + JSON.stringify(data);
-                }
-            } catch (err) {
-                status.innerHTML = "Error de red: " + err.message;
-            }
-            document.getElementById("btnAnimar").disabled = false;
-        });
+async function chequear() {
+    if (!taskId) return;
+    document.getElementById('status').innerText = 'Chequeando...';
 
-        async function check() {
-            if (!currentTask) return;
-            status.innerHTML = "Chequeando...";
-            try {
-                const res = await fetch("/check?task_id=" + currentTask);
-                const data = await res.json();
-                if (data.video_url) {
-                    status.innerHTML = "¡Listo!";
-                    result.innerHTML = `
-                        <video controls src="${data.video_url}"></video>
-                        <br><a class="download" href="${data.video_url}" download="video.mp4">Descargar video</a>
-                    `;
-                } else if (data.status) {
-                    status.innerHTML = "Estado: " + data.status + " <button onclick='check()'>Chequear de nuevo</button>";
-                } else {
-                    status.innerHTML = "Respuesta: " + JSON.stringify(data);
-                }
-            } catch (err) {
-                status.innerHTML = "Error: " + err.message;
-            }
-        }
-    </script>
+    const res = await fetch('/check?task_id=' + taskId);
+    const data = await res.json();
+
+    if (data.video_url) {
+        document.getElementById('status').innerText = 'Listo!';
+        document.getElementById('result').innerHTML = `
+            <video controls src="${data.video_url}"></video>
+            <a class="download" href="${data.video_url}" download="video.mp4">Descargar video</a>
+        `;
+        document.getElementById('btnCheck').disabled = true;
+    } else if (data.status === 'processing' || data.status === 'pending') {
+        document.getElementById('status').innerText = 'Todavía procesando... esperá un poco más y volvé a chequear.';
+    } else {
+        document.getElementById('status').innerText = 'Estado: ' + JSON.stringify(data);
+    }
+}
+</script>
 </body>
 </html>
 """
@@ -137,32 +94,25 @@ def index():
 
 @app.route("/create", methods=["POST"])
 def create():
-    data = request.get_json()
-    mode = data.get("mode", "image")
-    prompt = data.get("prompt", "")
-    duration = int(data.get("duration", 15))
-    image_url = data.get("image_url", "")
-
-    if not API_KEY:
-        return jsonify({"error": "API key no configurada"}), 500
+    data = request.json
+    image_url = data.get("image_url", "").strip()
+    prompt = data.get("prompt", "").strip()
 
     payload = {
+        "model": "alibaba/wan-3.0/image-to-video",
         "input": {
             "prompt": prompt,
-            "duration_seconds": duration,
+            "duration_seconds": 15,
             "resolution": "480p",
             "generate_audio": True
         }
     }
 
-    if mode == "image":
-        payload["model"] = "alibaba/wan-3.0/image-to-video"
+    if image_url:
         payload["input"]["image_url"] = image_url
-    else:
-        payload["model"] = "alibaba/wan-3.0/text-to-video"
 
     headers = {
-        "Authorization": f"Bearer {API_KEY}",
+        "Authorization": f"Bearer {SPICY_API_KEY}",
         "Content-Type": "application/json",
         "Idempotency-Key": str(uuid.uuid4())
     }
@@ -170,10 +120,11 @@ def create():
     try:
         r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=30)
         r.raise_for_status()
-        task_id = r.json().get("taskId") or r.json().get("data", {}).get("taskId")
-        if task_id:
-            return jsonify({"task_id": task_id})
-        return jsonify({"error": "No se obtuvo taskId", "response": r.text}), 500
+        resp = r.json()
+        task_id = resp.get("data", {}).get("taskId") or resp.get("taskId")
+        if not task_id:
+            return jsonify({"error": resp}), 400
+        return jsonify({"task_id": task_id})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
@@ -183,17 +134,26 @@ def check():
     if not task_id:
         return jsonify({"error": "Falta task_id"}), 400
 
-    headers = {"Authorization": f"Bearer {API_KEY}"}
+    headers = {"Authorization": f"Bearer {SPICY_API_KEY}"}
     try:
-        r = requests.get(f"{POLL_URL}?taskId={task_id}", headers=headers, timeout=30)
+        r = requests.get(f"{POLL_URL}?taskId={task_id}", headers=headers, timeout=20)
         r.raise_for_status()
-        info = r.json()
-        state = info.get("state") or info.get("data", {}).get("state")
-        if state in ("succeeded", "completed"):
-            assets = info.get("output", {}).get("assets") or info.get("data", {}).get("output", {}).get("assets") or []
-            if assets:
-                return jsonify({"video_url": assets[0].get("url"), "status": state})
-        return jsonify({"status": state or "pending"})
+        data = r.json().get("data", {})
+
+        state = data.get("state") or data.get("status")
+        if state in ("succeeded", "completed", "success"):
+            # Buscar la URL del video
+            assets = data.get("assets") or data.get("output") or data.get("result") or {}
+            video_url = None
+            if isinstance(assets, dict):
+                video_url = assets.get("video_url") or assets.get("url") or assets.get("video")
+            if not video_url and isinstance(data.get("output"), list) and data["output"]:
+                video_url = data["output"][0].get("url")
+            if video_url:
+                return jsonify({"video_url": video_url, "status": "done"})
+            return jsonify({"status": "done", "raw": data})
+
+        return jsonify({"status": state or "processing", "raw": data})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
