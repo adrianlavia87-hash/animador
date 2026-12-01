@@ -1,3 +1,4 @@
+
 from flask import Flask, request, jsonify, render_template_string
 import requests
 import uuid
@@ -17,10 +18,10 @@ HTML = """
     <title>Animador Personal</title>
     <style>
         body { font-family: Arial, sans-serif; background: #111; color: #eee; padding: 20px; max-width: 500px; margin: auto; }
-        input, textarea, button { width: 100%; padding: 12px; margin: 8px 0; border-radius: 8px; border: none; font-size: 16px; }
+        input, textarea, button { width: 100%; padding: 12px; margin: 8px 0; border-radius: 8px; border: none; font-size: 16px; box-sizing: border-box; }
         button { background: #e74c3c; color: white; font-weight: bold; cursor: pointer; }
         button:disabled { background: #555; }
-        #status { margin-top: 15px; }
+        #status { margin-top: 15px; white-space: pre-wrap; }
         video { width: 100%; margin-top: 15px; border-radius: 8px; }
         a.download { display: block; text-align: center; background: #2ecc71; color: white; padding: 12px; border-radius: 8px; text-decoration: none; margin-top: 10px; }
     </style>
@@ -61,10 +62,10 @@ HTML = """
             const data = await res.json();
             if (data.task_id) {
                 taskId = data.task_id;
-                statusDiv.textContent = "Tarea creada. Esperá un poco y apretá Chequear.";
+                statusDiv.textContent = "Tarea creada. Esperá unos segundos y apretá Chequear video.";
                 checkBtn.style.display = "block";
             } else {
-                statusDiv.textContent = "Error: " + JSON.stringify(data);
+                statusDiv.textContent = "Error: " + JSON.stringify(data, null, 2);
             }
         };
 
@@ -75,15 +76,15 @@ HTML = """
             const data = await res.json();
 
             if (data.video_url) {
-                statusDiv.textContent = "Listo!";
+                statusDiv.textContent = "¡Listo!";
                 resultDiv.innerHTML = `
                     <video controls src="${data.video_url}"></video>
                     <a class="download" href="${data.video_url}" download="video.mp4">Descargar video</a>
                 `;
             } else if (data.status) {
-                statusDiv.textContent = "Estado: " + data.status;
+                statusDiv.textContent = "Estado: " + data.status + "\\nSeguí chequeando en un rato.";
             } else {
-                statusDiv.textContent = "Error: " + JSON.stringify(data);
+                statusDiv.textContent = "Error: " + JSON.stringify(data, null, 2);
             }
         };
     </script>
@@ -124,7 +125,7 @@ def create():
         r = requests.post(CREATE_URL, json=payload, headers=headers, timeout=30)
         resp = r.json()
 
-        if r.status_code == 202 or (resp.get("code") == 200 and resp.get("data", {}).get("taskId")):
+        if r.status_code in (200, 202) or (isinstance(resp, dict) and resp.get("data", {}).get("taskId")):
             task_id = resp.get("data", {}).get("taskId") or resp.get("taskId")
             return jsonify({"task_id": task_id})
         else:
@@ -144,15 +145,15 @@ def check():
         r = requests.get(f"{POLL_URL}?taskId={task_id}", headers=headers, timeout=30)
         resp = r.json()
 
-        data = resp.get("data", {})
-        state = data.get("state", "").lower()
+        data = resp.get("data", {}) if isinstance(resp, dict) else {}
+        state = str(data.get("state", "")).lower()
 
         if state in ["succeeded", "completed", "success"]:
             output = data.get("output") or data.get("assets") or {}
             video_url = None
             if isinstance(output, dict):
                 video_url = output.get("video_url") or output.get("url") or (output.get("videos") or [{}])[0].get("url")
-            elif isinstance(output, list) and output:
+            elif isinstance(output, list) and len(output) > 0:
                 video_url = output[0].get("url") or output[0].get("video_url")
             if not video_url:
                 video_url = data.get("videoUrl") or data.get("resultUrl")
